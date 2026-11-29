@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, readlink } from 'node
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { addAgent, installHome } from '../installer/install.mjs';
 import { migrateSkills } from '../installer/migration.mjs';
 import { collectFiles } from '../installer/projection.mjs';
 import { fileURLToPath } from 'node:url';
@@ -125,4 +126,63 @@ test('nonterminal jobs and modified interrupted files fail without further write
   const before = await collectFiles(home);
   await assert.rejects(migrateSkills(home, { apply: true }), /changed since preparation/);
   assert.deepEqual(await collectFiles(home), before);
+});
+
+const retired = ['accessibility-engineering', 'deprecation-and-migration', 'doubt-driven-development', 'source-driven-development'];
+for (const version of ['0.3.0', '0.4.0']) test(version + ' retirement preview and cleanup', async t => {
+  const agents = version === '0.3.0' ? ['claude', 'codex'] : ['claude', 'codex', 'grok'];
+  const home = await fixture(t, version, agents), before = await collectFiles(home);
+  const preview = await migrateSkills(home);
+  assert.deepEqual(preview.conflicts, []);
+  assert.ok(preview.deletions.includes('skills/accessibility-engineering/SKILL.md'));
+  assert.ok(preview.deletions.includes('.agents/skills/source-driven-development/SKILL.md'));
+  assert.ok(preview.moves.every(item => !item.destination.includes('undefined')));
+  assert.deepEqual(await collectFiles(home), before);
+  await assert.rejects(addAgent(home, 'codex'), /--migrate-skills/);
+  await assert.rejects(installHome(home, 'all'), /--migrate-skills/);
+  assert.deepEqual(await collectFiles(home), before);
+  await migrateSkills(home, { apply: true });
+  const files = await collectFiles(home);
+  for (const path of files.keys()) if (!path.startsWith('.skill-migration')) assert.ok(!retired.some(name => path.split('/').includes(name)), path);
+  assert.equal((await migrateSkills(home, { apply: true })).complete, true);
+  await addAgent(home, 'grok');
+  assert.deepEqual((await addAgent(home, 'grok')).written, []);
+  for (const path of (await collectFiles(home)).keys()) if (path.startsWith('.grok/skills/')) assert.ok(!retired.some(name => path.split('/').includes(name)), path);
+});
+for (const scenario of ['edited', 'extra', 'asset', 'custom-skill']) test('retirement preserves ' + scenario, async t => {
+  const home = await fixture(t, '0.4.0', ['codex']);
+  let path = 'skills/accessibility-engineering/SKILL.md';
+  if (scenario === 'extra') path = 'skills/accessibility-engineering/personal.txt';
+  if (scenario === 'asset') path = 'skills/accessibility-engineering/scripts/audit-a11y.sh';
+  if (scenario === 'custom-skill') path = 'skills/personal/SKILL.md';
+  await mkdir(dirname(join(home, path)), { recursive: true });
+  await writeFile(join(home, path), 'preserve custom bytes');
+  const before = await collectFiles(home);
+  assert.ok((await migrateSkills(home)).conflicts.some(item => item.includes(path)));
+  await assert.rejects(migrateSkills(home, { apply: true }), /refused/);
+  assert.deepEqual(await collectFiles(home), before);
+});
+test('already absent retired files are harmless and interrupted deletion resumes', async t => {
+  const home = await fixture(t, '0.4.0', ['codex']);
+  await rm(join(home, 'skills/source-driven-development/SKILL.md'));
+  assert.deepEqual((await migrateSkills(home)).conflicts, []);
+  await assert.rejects(migrateSkills(home, { apply: true, onProgress(step, path) {
+    if (step === 'promoted' && path === '.agents/skills/source-driven-development/SKILL.md') throw new Error('interrupted retirement');
+  } }), /interrupted retirement/);
+  await migrateSkills(home, { apply: true });
+  assert.equal((await migrateSkills(home, { apply: true })).complete, true);
+});
+
+for (const scenario of ['omit', 'alter', 'changed-file']) test('interrupted retirement rejects ' + scenario, async t => {
+ const home = await fixture(t, '0.4.0', ['codex']);
+ await assert.rejects(migrateSkills(home, { apply: true, onProgress(step) { if (step === 'prepared') throw new Error('pause'); } }), /pause/);
+ const path = '.agents/skills/source-driven-development/SKILL.md';
+ const journalPath = join(home, '.skill-migration.json'), journal = JSON.parse(await readFile(journalPath));
+ if (scenario === 'omit') journal.operations = journal.operations.filter(item => item.path !== path);
+ if (scenario === 'alter') journal.operations.find(item => item.path === path).path = '.agents/references/definition-of-done.md';
+ if (scenario === 'changed-file') await writeFile(join(home, path), 'changed after preparation');
+ else await writeFile(journalPath, JSON.stringify(journal));
+ const before = await collectFiles(home);
+ await assert.rejects(migrateSkills(home, { apply: true }), /journal|trusted inputs|changed since preparation/i);
+ assert.deepEqual(await collectFiles(home), before);
 });

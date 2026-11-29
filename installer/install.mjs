@@ -5,7 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { projectSkills } from './projection.mjs';
 import { createHash } from 'node:crypto';
 import { inventory } from '../skills/ready/cc/scripts/update/inventory.mjs';
-import { atomic } from '../skills/ready/cc/scripts/factory/io.mjs';
+import { retiredSkills } from './retired-skills.mjs';
+import { stages } from '../skills/ready/cc/scripts/skill-policy.mjs';
+import { atomic, safe } from '../skills/ready/cc/scripts/factory/io.mjs';
 import { validateHome } from '../skills/ready/cc/scripts/home.mjs';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -109,6 +111,23 @@ function markerError() {
   return new Error('Existing home marker differs from this release. Preserve it and review an upgrade separately.');
 }
 
+async function requireRetirementSync(destination) {
+  if (!await exists(destination)) return;
+  const found = [];
+  for (const name of retiredSkills) for (const rel of [
+    'skills/' + name, ...stages.map(stage => 'skills/' + stage + '/' + name),
+    ...knownAgents.map(agent => agentFolder(agent) + '/skills/' + name),
+  ]) {
+    const path = await safe(destination, join(destination, rel));
+    if (await exists(path)) found.push(rel);
+  }
+  if (found.length) {
+    const nested = await exists(join(destination, 'skills/ready/cc'));
+    const command = nested ? 'cc update prepare, then cc update apply <candidate-id>' : 'create-command-center <home> --migrate-skills (preview), then --migrate-skills --apply';
+    throw new Error('Retired skills require synchronization before installation or add-agent. No files changed:\n' + found.join('\n') + '\nUse ' + command + '. Preserve and reconcile customized paths before retrying.');
+  }
+}
+
 export async function installHome(target, selection) {
   if (!Object.hasOwn(selections, selection)) throw new Error('Choose --agent codex, claude, grok, both, or all.');
   try {
@@ -117,6 +136,7 @@ export async function installHome(target, selection) {
     throw new Error('Git must be installed and available on PATH.');
   }
   const destination = await requireDestination(target);
+  await requireRetirementSync(destination);
   if (await exists(join(destination, '.skill-migration.json')) || await exists(join(destination, '.skill-migration.lock'))) await validateHome(destination);
   const metadata = await packageMetadata();
   const markerPath = join(destination, markerName);
@@ -173,6 +193,7 @@ export async function addAgent(target, agent) {
   const destinationInfo = await fileInfo(destination);
   if (!realDirectory(destinationInfo)) throw addAgentError(metadata.version, 'The destination is not a home directory.');
   await validateHome(destination);
+  await requireRetirementSync(destination);
   const markerPath = join(destination, markerName);
   const markerInfo = await fileInfo(markerPath);
   if (!realFile(markerInfo)) throw addAgentError(metadata.version, 'The home marker is missing or linked.');

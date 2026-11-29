@@ -38,7 +38,7 @@ For `cc init`, use the bundled Node helper at `scripts/init.mjs` for preparation
 
 Load relevant engineering skills from the home root's `skills/` on demand. Shared checklists live in the root `references/`. Read project instructions before operating there. User authorization takes precedence over skill defaults. Report conflicts that materially affect scope or checks.
 
-Read [workflow skills and migration](references/workflow-skills.md) for canonical ownership, role subsets, host discovery limitations, and explicit flat-home migration/recovery. Canonical skills live under `skills/<workflow-step>/<skill>/`; generated host copies remain flat by name.
+Read [workflow skills and migration](references/workflow-skills.md) for canonical ownership, role subsets, host discovery limitations, and explicit flat-home migration/recovery. Install/add-agent refuse retired skill paths until flat homes complete `--migrate-skills` preview/apply or nested homes complete `cc update prepare` and `cc update apply <candidate-id>`. Customized paths must be preserved and explicitly reconciled; previous update generations remain archived. Canonical skills live under `skills/<workflow-step>/<skill>/`; generated host copies remain flat by name.
 
 Verify saved claims against files, commits, check results, and PR state. Resolve review findings and check failures before delivery. Preserve human decisions for merge and deployment.
 

@@ -7,6 +7,9 @@ import { bundledReleaseInputs } from '../skills/ready/cc/scripts/factory/release
 import { safe, exists, atomic, lock, alive } from '../skills/ready/cc/scripts/factory/io.mjs';
 import { collectFiles, projectSkills, rewriteReferences } from './projection.mjs';
 
+import { retiredSkills, retiredPath } from './retired-skills.mjs';
+
+const removable = (path, item) => item?.group === 'skill' || (item?.group === 'discovery' && retiredPath(path));
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const journalName = '.skill-migration.json';
@@ -54,6 +57,7 @@ async function replacementFiles(marker) {
     const target = parts.length > 2 && ownership[parts[1]] ? `skills/${ownership[parts[1]]}/${parts.slice(1).join('/')}` : path;
     changes.set(target, rewriteReferences(bytes, path, target, mapping));
   }
+  for (const item of await collectFiles(sourceRoot, 'references')) changes.set(...item);
   const projection = await projectSkills(sourceRoot);
   for (const agent of marker.agents) for (const [path, bytes] of projection) changes.set(`${hostFolder(agent)}/${path}`, bytes);
   changes.set('.command-center.json', Buffer.from(JSON.stringify({ ...marker, skillLayout: 'nested' }, null, 2) + '\n'));
@@ -75,6 +79,7 @@ async function preflight(home) {
   const expected = new Map(Object.entries(inventory.managedFiles).filter(([, item]) => ['skill', 'reference', 'discovery'].includes(item.group) && (!item.agent || marker.agents.includes(item.agent))));
   for (const [path, item] of expected) {
     const bytes = await bytesAt(home, path);
+    if (bytes === null && retiredPath(path)) continue;
     if (!bytes || hash(bytes) !== item.sha256 || bytes.length !== item.size) conflicts.push(`Modified or missing managed file: ${path}`);
   }
   const markerKey = [...marker.agents].sort().join(',') || 'none';
@@ -87,7 +92,7 @@ async function preflight(home) {
   conflicts.push(...await jobBlockers(home));
   if (conflicts.length) return { version: marker.templateVersion, conflicts, changes, removals };
   for (const item of await replacementFiles(marker)) changes.set(...item);
-  for (const [path, item] of expected) if (item.group === 'skill' && !changes.has(path)) removals.push(path);
+  for (const [path, item] of expected) if (removable(path, item) && !changes.has(path)) removals.push(path);
   for (const path of changes.keys()) {
     await safe(home, join(home, path));
     if (!expected.has(path) && path !== '.command-center.json' && await exists(join(home, path))) conflicts.push(`Migration destination conflict: ${path}`);
@@ -110,13 +115,13 @@ async function validateJournal(home, journal) {
   }
   const seen = new Set();
   for (const operation of journal.operations) {
-    if (typeof operation.path !== 'string' || !/^(?:skills\/|\.(?:agents|claude|grok)\/(?:skills|references)\/|\.command-center\.json$)/.test(operation.path)
+    if (typeof operation.path !== 'string' || !/^(?:(?:skills|references)\/|\.(?:agents|claude|grok)\/(?:skills|references)\/|\.command-center\.json$)/.test(operation.path)
         || seen.has(operation.path) || ![operation.before, operation.after].every(value => value === null || /^[a-f0-9]{64}$/.test(value))) throw new Error('Unsafe migration journal operation.');
     seen.add(operation.path);
     const old = inventory.managedFiles[operation.path];
     const expectedBefore = operation.path === '.command-center.json' ? markerHash : old && (!old.agent || journal.marker.agents.includes(old.agent)) ? old.sha256 : null;
     const expectedAfter = replacements.has(operation.path) ? hash(replacements.get(operation.path)) : null;
-    if (operation.before !== expectedBefore || operation.after !== expectedAfter || (!replacements.has(operation.path) && old?.group !== 'skill')) throw new Error(`Journal operation differs from trusted inputs: ${operation.path}`);
+    if ((operation.before !== expectedBefore && !(operation.before === null && retiredPath(operation.path))) || operation.after !== expectedAfter || (!replacements.has(operation.path) && !removable(operation.path, old))) throw new Error(`Journal operation differs from trusted inputs: ${operation.path}`);
     await safe(home, join(home, operation.path));
     for (const [side, digest] of [['before', operation.before], ['after', operation.after]]) {
       if (digest !== null) {
@@ -127,7 +132,7 @@ async function validateJournal(home, journal) {
     const current = await bytesAt(home, operation.path), digest = current === null ? null : hash(current);
     if (digest !== operation.after && (journal.complete || digest !== operation.before)) throw new Error(`Migration file changed since preparation: ${operation.path}`);
   }
-  for (const path of [...replacements.keys(), ...Object.keys(inventory.managedFiles).filter(path => inventory.managedFiles[path].group === 'skill')]) {
+  for (const path of [...replacements.keys(), ...Object.keys(inventory.managedFiles).filter(path => removable(path, inventory.managedFiles[path]) && (!inventory.managedFiles[path].agent || journal.marker.agents.includes(inventory.managedFiles[path].agent)))]) {
     const old = inventory.managedFiles[path];
     const before = path === '.command-center.json' ? markerHash : old && (!old.agent || journal.marker.agents.includes(old.agent)) ? old.sha256 : null;
     const after = replacements.has(path) ? hash(replacements.get(path)) : null;
@@ -160,7 +165,8 @@ export async function migrateSkills(target, { apply = false, onProgress = async 
   }
   const preview = { destination: home, sourceLayout: 'legacy-flat', version: plan?.version, conflicts: plan?.conflicts || [], recovery,
     paths: plan ? [...plan.changes.keys(), ...plan.removals] : [],
-    moves: plan ? plan.removals.map(source => {
+    deletions: plan ? plan.removals.filter(retiredPath) : [],
+    moves: plan ? plan.removals.filter(source => !retiredPath(source)).map(source => {
       const parts = source.split('/');
       return { source, destination: `skills/${ownership[parts[1]]}/${parts.slice(1).join('/')}` };
     }) : [] };
@@ -213,7 +219,8 @@ export async function migrateSkills(target, { apply = false, onProgress = async 
       for (const entry of await readdir(path, { withFileTypes: true })) if (entry.isDirectory()) await emptyDirectories(await safe(home, join(path, entry.name)));
       await rmdir(path).catch(error => { if (!['ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error; });
     }
-    for (const name of Object.keys(ownership)) await emptyDirectories(await safe(home, join(home, 'skills', name)));
+    for (const name of [...Object.keys(ownership), ...retiredSkills]) await emptyDirectories(await safe(home, join(home, 'skills', name)));
+    for (const agent of journal.marker.agents) for (const name of retiredSkills) await emptyDirectories(await safe(home, join(home, hostFolder(agent), 'skills', name)));
     journal.complete = true;
     await atomic(join(home, journalName), journal);
     return { ...preview, complete: true };

@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, readFile, writeFile } from 'node:fs/promises';
+import { cp, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture } from './factory-fixture.mjs';
-import { execute, git, json } from '../skills/ready/cc/scripts/factory/io.mjs';
+import { execute, git, json, atomic } from '../skills/ready/cc/scripts/factory/io.mjs';
 import { prepareUpdate, sourceURL } from '../skills/ready/cc/scripts/update/prepare.mjs';
-import { updateStatus, assertActive } from '../skills/ready/cc/scripts/update/state.mjs';
-import { tree } from '../skills/ready/cc/scripts/update/inventory.mjs';
+import { updateStatus, assertActive, activate, rollback } from '../skills/ready/cc/scripts/update/state.mjs';
+import { tree, inventory } from '../skills/ready/cc/scripts/update/inventory.mjs';
 
 test('real pinned build, packed install, failed-step recovery and duplicate preparation preserve the old home', { timeout: 180000 }, async t => {
   const f = await fixture(t, { github: sourceURL, blocking: false });
+  const retired = ['skills/review/accessibility-engineering/SKILL.md', '.agents/skills/accessibility-engineering/SKILL.md', '.claude/skills/accessibility-engineering/SKILL.md', '.grok/skills/accessibility-engineering/SKILL.md'];
+  for (const path of retired) { await mkdir(join(f.home, path, '..'), { recursive: true }); await writeFile(join(f.home, path), 'unchanged installed bytes'); }
+  await atomic(join(f.home, '.cc/install-manifest.json'), { schemaVersion: 1, files: await inventory(f.home) });
   for (const path of ['installer', 'skills', 'references', 'discovery', 'bin', '.codex-plugin', 'LICENSE', 'LICENSE.agent-skills', 'UPSTREAM.md', 'RELEASING.md', '.gitignore', 'package.json', 'package-lock.json']) {
     await cp(new URL(`../${path}`, import.meta.url), join(f.project, path), { recursive: true });
   }
@@ -45,6 +48,13 @@ test('real pinned build, packed install, failed-step recovery and duplicate prep
   assert.deepEqual(await tree(f.home, ['repos', 'jobs', 'skills', '.grok']), before);
   const duplicate = await prepareUpdate(f.home, { run });
   assert.equal(duplicate.id, candidate.id); assert.equal(builds, 2);
+  assert.equal((await updateStatus(f.home)).activeHome, f.home);
+  const target = await inventory(candidate.destination);
+  for (const path of retired) { assert.equal(target[path], undefined); assert.equal(await readFile(join(f.home, path), 'utf8'), 'unchanged installed bytes'); }
+  await activate(f.home, candidate.id);
+  assert.equal((await updateStatus(candidate.destination)).activeHome, candidate.destination);
+  assert.deepEqual(await tree(f.home, ['repos', 'jobs', 'skills', '.grok']), before);
+  await rollback(candidate.destination);
   assert.equal((await updateStatus(f.home)).activeHome, f.home);
   assert.match(await readFile(join(candidate.destination, 'repos', f.repo, 'config.md'), 'utf8'), /projects\/rosstheboss94\/command-center/);
 });

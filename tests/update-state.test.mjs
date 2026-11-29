@@ -104,3 +104,26 @@ test('activation is explicit, validation failure is isolated, archive writes ref
   assert.equal((await updateStatus(home)).activeHome, home);
   assert.equal(await readFile(join(candidate, 'AGENTS.md'), 'utf8'), 'instructions');
 });
+
+test('retirement candidates omit unchanged managed skills but preserve customization conflicts', async t => {
+ const { home, candidate } = await fixture(t);
+ const paths = ['skills/review/accessibility-engineering/SKILL.md', 'skills/review/accessibility-engineering/scripts/audit-a11y.sh', '.agents/skills/accessibility-engineering/SKILL.md'];
+ for (const path of paths) { await mkdir(join(home, path, '..'), { recursive: true }); await writeFile(join(home, path), 'published bytes'); }
+ await atomic(join(home, '.cc/install-manifest.json'), { files: await inventory(home) });
+ assert.deepEqual((await customizations(home, candidate)).conflicts, []);
+ for (const path of [...paths, 'skills/review/accessibility-engineering/personal.txt', 'skills/personal/SKILL.md']) {
+   await mkdir(join(home, path, '..'), { recursive: true }); await writeFile(join(home, path), 'custom bytes');
+ }
+ assert.deepEqual((await customizations(home, candidate)).conflicts.map(item => item.path).sort(), [...paths, 'skills/review/accessibility-engineering/personal.txt', 'skills/personal/SKILL.md'].sort());
+ for (const path of paths) assert.equal(await readFile(join(home, path), 'utf8'), 'custom bytes');
+});
+
+test('unchanged unrelated custom skills in a baseline cannot disappear from an update', async t => {
+ const { home, candidate } = await fixture(t);
+ const paths = ['skills/ready/personal/SKILL.md', '.agents/skills/personal/SKILL.md'];
+ for (const path of paths) { await mkdir(join(home, path, '..'), { recursive: true }); await writeFile(join(home, path), 'committed custom skill'); }
+ await atomic(join(home, '.cc/install-manifest.json'), { files: await inventory(home) });
+ assert.deepEqual((await customizations(home, candidate)).conflicts.map(item => item.path).sort(), [...paths].sort());
+ for (const path of paths) { await mkdir(join(candidate, path, '..'), { recursive: true }); await writeFile(join(candidate, path), 'committed custom skill'); }
+ assert.deepEqual((await customizations(home, candidate)).conflicts, []);
+});
