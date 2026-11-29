@@ -19,8 +19,8 @@ async function fixture(t) {
 async function verifySkills(home, folder) {
   const skills = join(home, folder, 'skills');
   const canonical = folder === '.';
-  if (canonical) assert.equal((await buildCatalog(home)).skills.length, 27);
-  else assert.equal((await readdir(skills)).length, 27);
+  if (canonical) assert.equal((await buildCatalog(home)).skills.length, 23);
+  else assert.equal((await readdir(skills)).length, 23);
   const cc = canonical ? 'ready/cc' : 'cc';
   await access(join(skills, cc, 'scripts/init.mjs'));
   await access(join(skills, cc, 'scripts/vendor/parsers.mjs'));
@@ -73,7 +73,7 @@ async function localProject(root) {
 async function assertHelper(helper, project) {
   const prepared = JSON.parse(execFileSync(process.execPath, [helper, 'prepare', '--cwd', project, '--source', project], { encoding: 'utf8' }));
   assert.equal(prepared.ok, true);
-  assert.equal(prepared.catalog.skills.length, 27);
+  assert.equal(prepared.catalog.skills.length, 23);
   assert.ok(prepared.catalog.skills.some(skill => skill.name === 'cc' && skill.valid && skill.workflowStep === 'ready' && skill.path === (skill.layout === 'nested' ? 'skills/ready/cc/SKILL.md' : 'skills/cc/SKILL.md')));
   const factory = resolve(dirname(helper), 'factory.mjs');
   await access(resolve(dirname(helper), '../references/factory-roles.md'));
@@ -363,6 +363,7 @@ test('packed npm executable creates a complete home offline', async t => {
   assert.ok(shipped.includes('installer/template/gitignore'));
   assert.ok(shipped.includes('installer/baselines/0.3.0/skills/cc/scripts/home.mjs'));
   assert.ok(shipped.every(path => !path.startsWith('tests/') && !path.startsWith('jobs/') && !path.startsWith('projects/')));
+  assert.ok(shipped.every(path => !['accessibility-engineering', 'deprecation-and-migration', 'doubt-driven-development', 'source-driven-development'].some(name => path.split('/').includes(name))));
   for (const agent of ['codex', 'claude', 'all']) {
     const home = join(root, `packed-${agent}`);
     npm('exec', '--offline', '--yes', `--package=${tarball}`, '--', 'create-command-center', home, '--agent', agent);
@@ -406,4 +407,18 @@ test('packed npm executable creates a complete home offline', async t => {
   const noAgent = spawnSync(process.execPath, [cli, join(root, 'no-agent')], { encoding: 'utf8' });
   assert.equal(noAgent.status, 1);
   assert.match(noAgent.stderr, /Non-interactive installation requires/);
+});
+
+for (const layout of ['flat', 'nested', 'discovery']) test('install and add-agent refuse retired ' + layout + ' files before writes', async t => {
+ const { home } = await installedHome(t, 'codex');
+ const path = layout === 'flat' ? 'skills/source-driven-development' : layout === 'nested' ? 'skills/ready/source-driven-development' : '.agents/skills/source-driven-development';
+ await mkdir(join(home, path), { recursive: true });
+ await writeFile(join(home, path, 'SKILL.md'), 'custom retired content');
+ const marker = await readFile(join(home, '.command-center.json'));
+ await assert.rejects(addAgent(home, 'grok'), /Retired skills[\s\S]*(--migrate-skills|cc update prepare)/);
+ await assert.rejects(addAgent(home, 'codex'), /Retired skills/);
+ await assert.rejects(installHome(home, 'all'), /Retired skills/);
+ await assert.rejects(access(join(home, '.grok')));
+ assert.deepEqual(await readFile(join(home, '.command-center.json')), marker);
+ assert.equal(await readFile(join(home, path, 'SKILL.md'), 'utf8'), 'custom retired content');
 });

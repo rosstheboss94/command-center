@@ -86,6 +86,8 @@ Slice 3: Add offline support and reconnection
 
 If Slice 1 fails, you discover it before investing in Slices 2 and 3.
 
+Consult official documentation when an API is unfamiliar or version-sensitive.
+
 ## Implementation Rules
 
 ### Rule 0: Simplicity First

@@ -10,7 +10,7 @@ This is a software factory home repo with a bundled Node.js runtime. The user-fa
 
 See [workflow ownership, role selection, host discovery, and migration](skills/ready/cc/references/workflow-skills.md) for the complete ownership map and compatibility contract. Canonical skills use `skills/<workflow-step>/<skill>`; host discovery copies remain flat by skill name. Selection controls the helper's advertised catalog, not globally installed skills.
 
-The 26 upstream engineering skills and shared references are preserved from the commit recorded in [UPSTREAM.md](UPSTREAM.md). Central project configurations live under `repos/`. Job requests, config snapshots, progress, checks, reviews, and feedback live under `jobs/`. Product source remains in its own checkout.
+The 22 retained upstream engineering skills and shared references originate from the commit recorded in [UPSTREAM.md](UPSTREAM.md). Central project configurations live under `repos/`. Job requests, config snapshots, progress, checks, reviews, and feedback live under `jobs/`. Product source remains in its own checkout.
 
 ## Install a home repo
 
@@ -41,6 +41,14 @@ Open a fresh agent session in the generated home and select the `cc` skill. Ask 
 Identical files are preserved on repeat installation and missing files are restored. Changed managed files are reported before writing anything. Configured settings and job records remain in place. Upgrades involving changed templates require review of those conflicts.
 
 For local development and tarball installation before npm publication, see [release instructions](RELEASING.md). The existing Codex plugin metadata remains available for plugin-based installations.
+
+## Synchronize existing skills
+
+For published flat 0.3.0/0.4.0 homes, preview with `npx create-command-center@latest <home> --migrate-skills`, then apply with `npx create-command-center@latest <home> --migrate-skills --apply`. Preview distinguishes moves from retired-file deletions. Migration removes only unchanged files verified against pinned published inventories, including configured discovery copies, and preserves managed backups and historical records. Already absent retired files are harmless.
+
+For nested homes, use `cc update prepare`, inspect the candidate, then `cc update apply <candidate-id>`. The previous home remains archived and rollback remains available. Unresolved customizations, including retired skill edits, added files, and unrelated custom skills, prevent candidate activation and identify exact paths. Preserve and reconcile custom content into the update source before preparing again; never discard it to clear a conflict.
+
+Install and add-agent refuse homes containing retired skill paths until synchronization completes. After synchronization, add-agent projects surviving home-specific content and remains repeatable. Linked destinations are refused. Global plugin caches and archived homes are outside synchronization scope.
 
 ## Operations
 
